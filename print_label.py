@@ -36,7 +36,7 @@ import pymupdf
 # constants
 # ---------------------------------------------------------------------------
 
-__version__ = "1.1"
+__version__ = "1.2"
 
 CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "label-print.json"
 LABEL_SIZE_IN = (4.0, 6.0)  # portrait: 4 inches wide, 6 inches long
@@ -105,7 +105,8 @@ class PageInfo:
     score: float = 0.0
     reasons: list[str] = field(default_factory=list)
     crop: pymupdf.Rect | None = None
-    rotation: int = 0            # degrees clockwise to make content upright
+    rotation: int = 0            # degrees counter-clockwise to make content upright
+    rotation_note: str = ""      # where *rotation* came from, for --list
     frame: bool = False
 
     @property
@@ -185,8 +186,8 @@ def _frame_rect(page: pymupdf.Page, content: PageContent) -> tuple[pymupdf.Rect 
     return (box, len(rects)) if coverage >= 0.55 else (None, len(rects))
 
 
-def _detect_rotation(content: PageContent) -> int:
-    """Return degrees clockwise needed to make text/barcode upright."""
+def _detect_rotation(page: pymupdf.Page, content: PageContent) -> tuple[int, str]:
+    """Return (degrees counter-clockwise, where the guess came from)."""
     votes: dict[int, float] = {0: 0.0, 90: 0.0, 180: 0.0, 270: 0.0}
     for block in content.blocks:
         for line in block["lines"]:
@@ -197,16 +198,24 @@ def _detect_rotation(content: PageContent) -> int:
             votes[bucket] += max(weight, 1)
     best = max(votes, key=votes.get)
     if votes[best] > 3:
-        return best
+        return best, "text direction"
 
-    # No useful text: a barcode image that is stored wide but placed tall has
-    # been rotated.  Direction is a guess, but --rotate can override it.
+    # No usable text (scanned or rasterised label): compare each image's native
+    # aspect ratio with the way it was placed.  A factor far from 1 means it was
+    # turned a quarter turn.  Which way round can't be read from geometry, so we
+    # assume counter-clockwise (the usual landscape-export-on-letter case) and
+    # offer the flip value in the note.
+    page_area = page.rect.get_area()
     for rect, iw, ih in content.images:
-        native = iw / ih if ih else 0
-        placed = rect.width / rect.height if rect.height else 0
-        if native >= 2 and placed and not 0.6 <= placed / native <= 1.7:
-            return 90
-    return 0
+        if not ih or not rect.height or not rect.get_area():
+            continue
+        native, placed = iw / ih, rect.width / rect.height
+        # Ignore small inline images unless they are barcode-shaped.
+        if native < 2 and rect.get_area() < 0.05 * page_area:
+            continue
+        if not 0.6 <= placed / native <= 1.7:
+            return 90, f"image aspect ratio; direction assumed, use --rotate 270 to flip"
+    return 0, ""
 
 
 def analyze_page(page: pymupdf.Page, number: int) -> PageInfo:
@@ -247,7 +256,7 @@ def analyze_page(page: pymupdf.Page, number: int) -> PageInfo:
         min(page.rect.x1, crop.x1 + pad), min(page.rect.y1, crop.y1 + pad),
     )
     info.crop = crop
-    info.rotation = _detect_rotation(content)
+    info.rotation, info.rotation_note = _detect_rotation(page, content)
     return info
 
 
@@ -474,6 +483,8 @@ def print_listing(source: Path, infos: list[PageInfo], page_count: int) -> None:
             f"rotation={info.rotation}deg "
             f"crop={cw:.0f}x{ch:.0f}pt frame={'yes' if info.frame else 'no'}"
         )
+        if info.rotation_note:
+            print(f"      rotation {info.rotation}deg ccw from {info.rotation_note}")
         for reason in info.reasons:
             print(f"      {reason}")
 
@@ -603,7 +614,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--page", help="page number(s) to use: 1, 3, or 1-2 (default: auto-detect)")
     parser.add_argument("--all-labels", action="store_true", help="print every detected label page")
     parser.add_argument("--crop", help="manual crop in source-page points: x0,y0,x1,y1 (overrides auto-detection)")
-    parser.add_argument("--rotate", choices=("0", "90", "180", "270"), help="override detected rotation (degrees clockwise)")
+    parser.add_argument("--rotate", choices=("0", "90", "180", "270"),
+                        help="override detected rotation (degrees counter-clockwise)")
     parser.add_argument("--fit", choices=FIT_CHOICES, default=cfg.get("fit", "contain"),
                         help="how to fit content to 4x6 (default: contain, no distortion)")
     parser.add_argument("--margin", type=float, default=cfg.get("margin", 0.05),

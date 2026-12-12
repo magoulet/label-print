@@ -39,6 +39,10 @@ source .venv/bin/activate   # so ./print_label.py finds pymupdf
 # Pick pages yourself, override the detection
 ./print_label.py label.pdf --page 2 --rotate 90 --crop 20,20,400,600
 
+# Auto-rotation guessed the wrong way round? Flip it
+./print_label.py --list label.pdf
+./print_label.py label.pdf --rotate 270
+
 # What printers are available?
 ./print_label.py --list-printers
 
@@ -59,8 +63,12 @@ Directory mode skips files it generated itself.
    points for packing-slip/invoice wording. The best-scoring page wins.
 3. **Guess the crop and the rotation.** The crop is the label frame if one was
    found, otherwise the bounding box of all text and images. The rotation comes
-   from a vote on the writing direction of the text lines (with a barcode
-   aspect-ratio fallback), so sideways-scanned labels still come out upright.
+   from a vote on the writing direction of the text lines, so sideways labels
+   come out upright. Pages with no text (scanned/rasterised labels) are judged
+   from the image instead: if the raster's native aspect ratio doesn't match the
+   way it was placed, it was turned a quarter turn. Geometry can't say *which*
+   way, so that case assumes 90 degrees counter-clockwise and `--list` tells you
+   to add `--rotate 270` if it guessed wrong.
 4. **Rebuild the page.** The crop is placed on a fresh 288x432 pt (4x6 in) page
    with `contain` / `fill` / `stretch` scaling and an optional margin; the
    source page is never modified. Multi-page input becomes one 4x6 page per
@@ -69,8 +77,9 @@ Directory mode skips files it generated itself.
    options and only sends ones the queue actually has (4x6 `PageSize`,
    `Resolution`, `Darkness`), so a laser printer and a label printer can coexist.
 
-All heuristics can be overridden with `--page`, `--crop`, `--rotate`, `--fit`,
-`--margin`, `--printer`; `--list` shows the score and the reasons behind it.
+All heuristics can be overridden with `--page`, `--crop`, `--rotate`,
+`--fit`, `--margin`, `--printer` (`--rotate` is in degrees counter-clockwise);
+`--list` shows the score, the rotation and the reasons behind them.
 
 ## Tests
 

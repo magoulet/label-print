@@ -92,6 +92,33 @@ class AnalyzeAndBuildTest(unittest.TestCase):
         with pymupdf.open(str(src)) as doc:
             self.assertEqual(pl.analyze_page(doc.load_page(0), 1).rotation, 0)
 
+    def _raster_pdf(self, placed: tuple[float, float, float, float], rotate: int = 0) -> Path:
+        """A page holding one 400x600 portrait raster, placed however we like."""
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 400, 600))
+        pix.set_rect(pix.irect, (255, 255, 255))
+        page_pdf = pymupdf.open()
+        page = page_pdf.new_page(width=612, height=792)
+        page.insert_image(pymupdf.Rect(*placed), stream=pix.tobytes("png"), rotate=rotate)
+        path = self.tmp / f"raster{rotate}_{int(placed[2])}.pdf"
+        page_pdf.save(str(path))
+        page_pdf.close()
+        return path
+
+    def test_detects_sideways_raster(self):
+        """A 2:3 raster dropped in landscape was turned a quarter turn."""
+        path = self._raster_pdf((90, 57, 522, 345), rotate=90)
+        with pymupdf.open(str(path)) as doc:
+            info = pl.analyze_page(doc.load_page(0), 1)
+        self.assertEqual(info.rotation, 90)
+        self.assertIn("image aspect", info.rotation_note)
+
+    def test_upright_raster_is_not_rotated(self):
+        path = self._raster_pdf((150, 100, 450, 550))
+        with pymupdf.open(str(path)) as doc:
+            info = pl.analyze_page(doc.load_page(0), 1)
+        self.assertEqual(info.rotation, 0)
+        self.assertEqual(info.rotation_note, "")
+
     def test_build_pdf_writes_six_by_four(self):
         src = make_pdf(self.tmp / "label.pdf")
         out = self.tmp / "label_4x6.pdf"
